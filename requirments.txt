@@ -18,6 +18,7 @@ djangorestframework==3.16.1
 djangorestframework_simplejwt==5.5.1
 frozenlist==1.8.0
 gunicorn==23.0.0
+google-auth==2.62.1
 idna==3.10
 multidict==6.7.0
 packaging==24.2
