@@ -19,7 +19,7 @@ def send_otp_email(email, otp, is_password_reset=False, purpose=None):
     send_mail(
         subject=subject,
         message=message,
-        from_email='priteshbharatgrow@gmail.com',
+        from_email='Bharatgrowbusiness@gmail.com',
         recipient_list=[email],
         fail_silently=False,
     )
