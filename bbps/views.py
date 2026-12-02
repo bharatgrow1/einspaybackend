@@ -240,7 +240,10 @@ class bbpsViewSet(viewsets.ViewSet):
                 amount=data['amount'],
                 operator_id=data['operator_id'],
                 user=user,
-                circle=data.get('circle')
+                circle=data.get('circle'),
+                # Bill payments pay the consumer/account number, not the mobile
+                utility_acc_no=data.get('consumer_number'),
+                sender_name=data.get('customer_name'),
             )
             
             bbps_txn.eko_message = result.get('eko_message')
@@ -262,6 +265,15 @@ class bbpsViewSet(viewsets.ViewSet):
                 wallet_transaction.save()
 
                 message = "bbps successful"
+
+                # Pay operator commission to the hierarchy (was never called before,
+                # so recharge/bill-payment commission was never credited)
+                from commission.views import CommissionManager
+                commission_ok, commission_msg = CommissionManager.process_operator_commission(
+                    bbps_txn, wallet_transaction, data['operator_id']
+                )
+                if not commission_ok:
+                    logger.warning(f"bbps commission not paid for {bbps_txn.transaction_id}: {commission_msg}")
 
             else:
                 RefundService.auto_initiate(
@@ -499,27 +511,9 @@ class OperatorViewSet(viewsets.ReadOnlyModelViewSet):
             from services.models import ServiceSubCategory
             subcategory = ServiceSubCategory.objects.get(id=subcategory_id)
             
-            service_name_lower = subcategory.name.lower()
-            
-            if 'prepaid' in service_name_lower:
-                operator_types = ['prepaid']
-            elif 'postpaid' in service_name_lower:
-                operator_types = ['postpaid']
-            elif 'dth' in service_name_lower:
-                operator_types = ['dth']
-            elif 'electricity' in service_name_lower:
-                operator_types = ['electricity']
-            elif 'water' in service_name_lower:
-                operator_types = ['water']
-            elif 'gas' in service_name_lower:
-                operator_types = ['gas']
-            elif 'broadband' in service_name_lower:
-                operator_types = ['broadband']
-            elif 'landline' in service_name_lower:
-                operator_types = ['landline']
-            else:
-                operator_types = self.queryset.values_list('operator_type', flat=True).distinct()
-            
+            from bbps.operator_mapping import operator_types_for_subcategory
+            operator_types = operator_types_for_subcategory(subcategory.name)
+
             operators = self.get_queryset().filter(operator_type__in=operator_types)
             serializer = self.get_serializer(operators, many=True)
             

@@ -886,7 +886,11 @@ class CommissionManager:
             with db_transaction.atomic():
                 retailer_user = bbps_txn.user
                 transaction_amount = bbps_txn.amount
-                
+
+                # Never pay the same recharge twice
+                if CommissionTransaction.objects.filter(main_transaction=wallet_transaction).exists():
+                    return False, "Commission already processed for this transaction"
+
                 # Get retailer's commission plan
                 try:
                     user_plan = UserCommissionPlan.objects.get(user=retailer_user, is_active=True)
@@ -1248,28 +1252,10 @@ class OperatorCommissionViewSet(viewsets.ModelViewSet):
             from services.models import ServiceSubCategory
             subcategory = ServiceSubCategory.objects.get(id=service_subcategory_id)
             
-            service_name_lower = subcategory.name.lower()
-            
-            if 'prepaid' in service_name_lower:
-                operator_types = ['prepaid']
-            elif 'postpaid' in service_name_lower:
-                operator_types = ['postpaid']
-            elif 'dth' in service_name_lower:
-                operator_types = ['dth']
-            elif 'electricity' in service_name_lower:
-                operator_types = ['electricity']
-            elif 'water' in service_name_lower:
-                operator_types = ['water']
-            elif 'gas' in service_name_lower:
-                operator_types = ['gas']
-            elif 'broadband' in service_name_lower:
-                operator_types = ['broadband']
-            elif 'landline' in service_name_lower:
-                operator_types = ['landline']
-            else:
-                from bbps.models import Operator
-                operator_types = list(Operator.objects.values_list('operator_type', flat=True).distinct())
-            
+            # Unknown subcategory -> no operators (previously it returned ALL operators)
+            from bbps.operator_mapping import operator_types_for_subcategory
+            operator_types = operator_types_for_subcategory(subcategory.name)
+
             from bbps.models import Operator
             queryset = Operator.objects.filter(
                 is_active=True,

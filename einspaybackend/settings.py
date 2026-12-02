@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     'bbps',
     'vendorpayment',
     'aeps',
+    'aeps_commission',
     'django_crontab',
 ]
 

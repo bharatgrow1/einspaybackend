@@ -25,4 +25,5 @@ commission_router.register(r'commission-dashboard', CommissionDashboardViewSet, 
 
 urlpatterns = [
     path('', include(commission_router.urls)),
+    path('aeps-commission/', include('aeps_commission.urls')),
 ]

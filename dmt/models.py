@@ -2,7 +2,7 @@ from django.db import models
 from django.conf import settings
 from django.utils import timezone
 import uuid
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import logging
 logger = logging.getLogger(__name__)
 import uuid
@@ -556,17 +556,27 @@ class DMTChargeScheme(models.Model):
         if self.charge_type in ['flat', 'both']:
             extra_charge += self.flat_charge
         
-        total_charges = eko_commission + extra_charge
-        
+        total_charges = (eko_commission + extra_charge).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        def share(pct):
+            return ((total_charges * pct) / 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        retailer_amount = share(self.retailer_percentage)
+        dealer_amount = share(self.dealer_percentage)
+        master_amount = share(self.master_percentage)
+        admin_amount = share(self.admin_percentage)
+        # Superadmin takes the rounding remainder so shares always add up to total_charges
+        superadmin_amount = total_charges - (retailer_amount + dealer_amount + master_amount + admin_amount)
+
         distribution = {
             'total_charges': total_charges,
             'eko_commission': eko_commission,
             'superadmin_extra': extra_charge,
-            'retailer_amount': (total_charges * self.retailer_percentage) / 100,
-            'dealer_amount': (total_charges * self.dealer_percentage) / 100,
-            'master_amount': (total_charges * self.master_percentage) / 100,
-            'admin_amount': (total_charges * self.admin_percentage) / 100,
-            'superadmin_amount': (total_charges * self.superadmin_percentage) / 100,
+            'retailer_amount': retailer_amount,
+            'dealer_amount': dealer_amount,
+            'master_amount': master_amount,
+            'admin_amount': admin_amount,
+            'superadmin_amount': superadmin_amount,
         }
         
         return distribution
@@ -658,13 +668,18 @@ class DMTTransactionCharge(models.Model):
         
         chain = []
         current_user = self.dmt_transaction.user
-        
-        while current_user:
+        seen = set()
+
+        # Walk the real hierarchy (parent_user: retailer -> dealer -> master -> admin).
+        # created_by is only a fallback - an admin often *creates* a retailer directly,
+        # and walking created_by skipped dealer/master so their share was never credited.
+        while current_user and current_user.id not in seen:
+            seen.add(current_user.id)
             chain.append({
                 'user': current_user,
                 'role': current_user.role
             })
-            current_user = current_user.created_by
+            current_user = current_user.parent_user or current_user.created_by
         
         roles_needed = ['retailer', 'dealer', 'master', 'admin', 'superadmin']
         existing_roles = [u['role'] for u in chain]

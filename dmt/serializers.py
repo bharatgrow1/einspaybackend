@@ -4,6 +4,7 @@ from decimal import Decimal
 from dmt.models import EKOChargeConfig, DMTChargeScheme
 from commission.models import CommissionPlan
 from commission.serializers import CommissionPlanSerializer
+from datetime import datetime
 
 
 class DMTOnboardSerializer(serializers.Serializer):
@@ -78,12 +79,9 @@ class DMTKycOTPVerifySerializer(serializers.Serializer):
 class DMTAddRecipientSerializer(serializers.Serializer):
     customer_id = serializers.CharField(max_length=15, required=True)
     recipient_name = serializers.CharField(max_length=255, required=True)
-    recipient_mobile = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    recipient_mobile = serializers.CharField(max_length=15, required=True)
     account = serializers.CharField(max_length=50, required=True)
     ifsc = serializers.CharField(max_length=11, required=True)
-    bank_id = serializers.IntegerField(required=True)
-    account_type = serializers.IntegerField(default=1)
-    recipient_type = serializers.IntegerField(default=3)
 
 class DMTGetRecipientsSerializer(serializers.Serializer):
     customer_id = serializers.CharField(max_length=15, required=True)
@@ -212,52 +210,14 @@ class DMTChargeSchemeCreateSerializer(serializers.ModelSerializer):
             instance.superadmin_percentage if instance else 0
         )
 
-        request = self.context.get("request")
+        # Who may change which share is enforced in DMTChargeAdminViewSet.update_scheme
+        # (same pool rules as BBPS); here only the totals are checked.
+        for value in (admin, master, dealer, retailer, superadmin):
+            if value < 0:
+                raise serializers.ValidationError("Commission percentage cannot be negative")
 
-        if not request:
-            return data
-
-        role = request.user.role
-
-        # =========================
-        # SUPERADMIN RULE
-        # =========================
-        if role == "superadmin":
-
-            if admin > superadmin:
-                raise serializers.ValidationError(
-                    "Admin cannot exceed Superadmin"
-                )
-
-        # =========================
-        # ADMIN RULE
-        # =========================
-        if role == "admin":
-
-            if master > admin:
-                raise serializers.ValidationError(
-                    "Master cannot exceed Admin"
-                )
-
-        # =========================
-        # MASTER RULE
-        # =========================
-        if role == "master":
-
-            if dealer > master:
-                raise serializers.ValidationError(
-                    "Dealer cannot exceed Master"
-                )
-
-        # =========================
-        # DEALER RULE
-        # =========================
-        if role == "dealer":
-
-            if retailer > dealer:
-                raise serializers.ValidationError(
-                    "Retailer cannot exceed Dealer"
-                )
+        if admin + master + dealer + retailer + superadmin != 100:
+            raise serializers.ValidationError("Total commission must be 100%")
 
         return data
     
@@ -353,3 +313,23 @@ class ChargePreviewSerializer(serializers.Serializer):
         
         data['schemes'] = schemes
         return data
+
+
+class DMTOnboardSenderSerializer(serializers.Serializer):
+    customer_id = serializers.CharField(max_length=10, required=True)  # sender ka mobile
+    name = serializers.CharField(max_length=255, required=True)
+    dob = serializers.CharField(max_length=10, required=True)
+    residence_address = serializers.DictField(required=True)
+    client_ref_id = serializers.CharField(max_length=20, required=False, allow_blank=True)
+
+    def validate_customer_id(self, value):
+        if len(value) != 10 or not value.isdigit():
+            raise serializers.ValidationError("customer_id 10-digit mobile number hona chahiye")
+        return value
+
+    def validate_dob(self, value):
+        try:
+            datetime.strptime(value, '%Y-%m-%d')
+        except ValueError:
+            raise serializers.ValidationError("dob YYYY-MM-DD format mein hona chahiye")
+        return value

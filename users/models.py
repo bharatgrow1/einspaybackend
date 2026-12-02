@@ -67,6 +67,7 @@ class User(AbstractUser):
         ('master', 'Master'),
         ('dealer', 'Dealer'),
         ('retailer', 'Retailer'),
+        ('customer', 'Customer'),  # DMT senders onboarded by a retailer
     )
 
     ROLE_PREFIX = {
@@ -75,6 +76,7 @@ class User(AbstractUser):
         'master': 'maw',
         'dealer': 'dew',
         'retailer': 'rtw',
+        'customer': 'cuw',
     }
 
 
@@ -135,7 +137,14 @@ class User(AbstractUser):
     state = models.CharField(max_length=100, blank=True, null=True)
     pincode = models.CharField(max_length=10, blank=True, null=True)
     landmark = models.CharField(max_length=255, blank=True, null=True)
-    
+
+    # AEPS / DMT (Eko)
+    user_code = models.CharField(max_length=50, blank=True, null=True)
+    eko_biometric_kyc = models.BooleanField(default=False)
+    aeps_onboard = models.BooleanField(default=False)
+    aeps_activate = models.BooleanField(default=False)
+    aeps_ekyc = models.BooleanField(default=False)
+
     bank_name = models.CharField(max_length=255, blank=True, null=True)
     account_number = models.CharField(max_length=50, blank=True, null=True)
     ifsc_code = models.CharField(max_length=11, blank=True, null=True)

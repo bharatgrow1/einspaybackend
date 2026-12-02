@@ -12,7 +12,9 @@ urlpatterns = [
     path('apis/dmt/', include('dmt.urls')),
     path('apis/bbps/', include('bbps.urls')),
     path('apis/vendorpayment/', include('vendorpayment.urls')),
-    path('apis/commission/', include('commission.urls')), 
+    path('apis/commission/', include('commission.urls')),
+    path('apis/', include('aeps_commission.urls')),
+    path('apis/aeps/', include('aeps.report_urls')),
 ]
 
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

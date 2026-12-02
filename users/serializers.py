@@ -11,13 +11,33 @@ from users.models import (Wallet, Transaction,  ServiceCharge, FundRequest, User
 
 
 class LoginSerializer(serializers.Serializer):
-    username = serializers.CharField()
+    username = serializers.CharField(required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    username_or_email = serializers.CharField(required=False, allow_blank=True)
     password = serializers.CharField()
 
+    def validate(self, data):
+        identifier = data.get('username') or data.get('email') or data.get('username_or_email')
+        if not identifier:
+            raise serializers.ValidationError("Username or email is required")
+        data['identifier'] = identifier
+        return data
+
 class OTPVerifySerializer(serializers.Serializer):
-    username = serializers.CharField()
+    username = serializers.CharField(required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    username_or_email = serializers.CharField(required=False, allow_blank=True)
     otp = serializers.CharField(max_length=6)
+
+    def validate(self, data):
+        identifier = data.get('username') or data.get('email') or data.get('username_or_email')
+        if not identifier:
+            raise serializers.ValidationError("Username or email is required")
+        data['identifier'] = identifier
+        return data
  
+
+
 class WalletSerializer(serializers.ModelSerializer):
     user = serializers.StringRelatedField(read_only=True)
     username = serializers.CharField(source='user.username', read_only=True)
@@ -478,6 +498,14 @@ class UserCreateSerializer(serializers.ModelSerializer):
 
         Wallet.objects.get_or_create(user=user)
 
+        if user.role == "retailer":
+            # DMT permissions start ticked; admin can untick on the Permission page
+            from django.contrib.auth.models import Permission
+            from services.access import DMT_RETAILER_PERMS
+            user.user_permissions.add(*Permission.objects.filter(
+                content_type__app_label="dmt", codename__in=DMT_RETAILER_PERMS
+            ))
+
         for service_id in service_ids:
             try:
                 service = ServiceSubCategory.objects.get(
@@ -499,6 +527,10 @@ class UserCreateSerializer(serializers.ModelSerializer):
 class UserSerializer(serializers.ModelSerializer):
     wallet = WalletSerializer(read_only=True)
     role_uid = serializers.CharField(read_only=True)
+
+    aeps_onboard = serializers.BooleanField(read_only=True)
+    aeps_activate = serializers.BooleanField(read_only=True)
+    aeps_ekyc = serializers.BooleanField(read_only=True)
 
     created_by_username = serializers.CharField(
         source='created_by.username',
@@ -571,6 +603,11 @@ class UserSerializer(serializers.ModelSerializer):
             'account_number',
             'ifsc_code',
             'account_holder_name',
+
+            # AEPS
+            'aeps_onboard',
+            'aeps_activate',
+            'aeps_ekyc',
         ]
 
         read_only_fields = ['created_by', 'date_joined']

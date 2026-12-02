@@ -68,6 +68,15 @@ def get_downline_users(user, role):
 logger = logging.getLogger(__name__)
 sms_otp_provider = SMSDealNowOTPProvider()
 
+
+def get_user_by_username_or_email(identifier):
+    if not identifier:
+        return None
+    return User.objects.filter(
+        Q(username__iexact=identifier) | Q(email__iexact=identifier)
+    ).first()
+
+
 if not logger.handlers:
     logging.basicConfig(
         level=logging.INFO,
@@ -317,19 +326,23 @@ class AuthViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=['post'])
     def login(self, request):
-        """Step 1: Verify username/password and send OTP"""
+        """Step 1: Verify username/email/password and send OTP"""
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        username = serializer.validated_data['username']
+        identifier = serializer.validated_data['identifier']
         password = serializer.validated_data['password']
 
-        user = authenticate(username=username, password=password)
+        user = get_user_by_username_or_email(identifier)
         if not user:
+            return Response({'error': 'Invalid credentials'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not user.check_password(password):
             return Response({'error': 'Invalid credentials'}, status=status.HTTP_400_BAD_REQUEST)
 
         otp_obj, _ = EmailOTP.objects.get_or_create(user=user)
         otp = otp_obj.generate_otp()
+        print(f"Generated OTP for {user.username}: {otp}")  # Debugging line
         send_otp_email(user.email, otp, is_password_reset=False)
 
         return Response({'message': 'OTP sent to your email'}, status=status.HTTP_200_OK)
@@ -340,13 +353,16 @@ class AuthViewSet(viewsets.ViewSet):
         serializer = OTPVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        username = serializer.validated_data['username']
+        identifier = serializer.validated_data['identifier']
         otp = serializer.validated_data['otp']
 
+        user = get_user_by_username_or_email(identifier)
+        if not user:
+            return Response({'error': 'Invalid OTP or username'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
-            user = User.objects.get(username=username)
             otp_obj = EmailOTP.objects.get(user=user, otp=otp)
-        except (User.DoesNotExist, EmailOTP.DoesNotExist):
+        except EmailOTP.DoesNotExist:
             return Response({'error': 'Invalid OTP or username'}, status=status.HTTP_400_BAD_REQUEST)
 
         if otp_obj.is_expired():
@@ -395,24 +411,23 @@ class AuthViewSet(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
 
         username = serializer.validated_data['username']
+        user = get_user_by_username_or_email(username)
 
-        try:
-            user = User.objects.get(username=username)
-            otp_obj, _ = ForgotPasswordOTP.objects.get_or_create(user=user)
-            otp = otp_obj.generate_otp()
-            
-            send_otp_email(user.email, otp, is_password_reset=True)
-
-            return Response({
-                'message': 'OTP sent to your email for password reset',
-                'username': username
-            }, status=status.HTTP_200_OK)
-
-        except User.DoesNotExist:
+        if not user:
             return Response(
-                {'error': 'User not found'}, 
+                {'error': 'User not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        otp_obj, _ = ForgotPasswordOTP.objects.get_or_create(user=user)
+        otp = otp_obj.generate_otp()
+
+        send_otp_email(user.email, otp, is_password_reset=True)
+
+        return Response({
+            'message': 'OTP sent to your email for password reset',
+            'username': username
+        }, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['post'])
     def verify_forgot_password_otp(self, request):
@@ -423,12 +438,18 @@ class AuthViewSet(viewsets.ViewSet):
         username = serializer.validated_data['username']
         otp = serializer.validated_data['otp']
 
-        try:
-            user = User.objects.get(username=username)
-            otp_obj = ForgotPasswordOTP.objects.get(user=user, otp=otp, is_used=False)
-        except (User.DoesNotExist, ForgotPasswordOTP.DoesNotExist):
+        user = get_user_by_username_or_email(username)
+        if not user:
             return Response(
-                {'error': 'Invalid OTP or username'}, 
+                {'error': 'Invalid OTP or username'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            otp_obj = ForgotPasswordOTP.objects.get(user=user, otp=otp, is_used=False)
+        except ForgotPasswordOTP.DoesNotExist:
+            return Response(
+                {'error': 'Invalid OTP or username'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -451,12 +472,18 @@ class AuthViewSet(viewsets.ViewSet):
         otp = serializer.validated_data['otp']
         new_password = serializer.validated_data['new_password']
 
-        try:
-            user = User.objects.get(username=username)
-            otp_obj = ForgotPasswordOTP.objects.get(user=user, otp=otp, is_used=False)
-        except (User.DoesNotExist, ForgotPasswordOTP.DoesNotExist):
+        user = get_user_by_username_or_email(username)
+        if not user:
             return Response(
-                {'error': 'Invalid OTP or username'}, 
+                {'error': 'Invalid OTP or username'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            otp_obj = ForgotPasswordOTP.objects.get(user=user, otp=otp, is_used=False)
+        except ForgotPasswordOTP.DoesNotExist:
+            return Response(
+                {'error': 'Invalid OTP or username'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -2349,6 +2376,7 @@ class ServiceChargeViewSet(DynamicModelViewSet):
                 'service_charge': service_charge,
                 'total_amount': amount + service_charge,
                 'charge_config': ServiceChargeSerializer(service_charge_config).data
+           
             })
             
         except ServiceCharge.DoesNotExist:

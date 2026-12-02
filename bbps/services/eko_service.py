@@ -194,18 +194,25 @@ class EkobbpsService:
         
         return self._make_request("POST", endpoint, payload, concat_string)
     
-    def bbps(self, mobile, amount, operator_id, client_ref_id, circle=None):
-        """Perform bbps or bill payment"""
+    def bbps(self, mobile, amount, operator_id, client_ref_id, circle=None,
+             utility_acc_no=None, sender_name=None):
+        """Perform bbps or bill payment.
+
+        utility_acc_no: consumer / account number for bill payments
+        (electricity, water, ...). For mobile recharge it is the mobile number,
+        so it defaults to `mobile` when not given.
+        """
         endpoint = f"/billpayments/paybill?initiator_id={self.initiator_id}"
-        
+        account = (utility_acc_no or mobile)
+
         payload = {
             "source_ip": "121.121.1.1",
             "user_code": self.user_code,
             "amount": str(amount),
             "client_ref_id": client_ref_id,
-            "utility_acc_no": mobile,
+            "utility_acc_no": account,
             "confirmation_mobile_no": mobile,
-            "sender_name": "Customer",
+            "sender_name": sender_name or "Customer",
             "operator_id": operator_id,
             "latlong": "28.6139,77.2090",
             "hc_channel": 1
@@ -217,8 +224,9 @@ class EkobbpsService:
         
         # Generate concat string for request_hash
         timestamp = self._generate_timestamp()
-        concat_string = f"{timestamp}{mobile}{amount}{self.user_code}"
-        
+        # Eko paybill request_hash = timestamp + utility_acc_no + amount + user_code
+        concat_string = f"{timestamp}{account}{amount}{self.user_code}"
+
         return self._make_request("POST", endpoint, payload, concat_string)
     
     def check_status(self, transaction_ref):
@@ -319,20 +327,23 @@ class bbpsManager:
             "data": response
         }
     
-    def perform_bbps(self, mobile, amount, operator_id, user=None, circle=None):
-        """Perform bbps transaction"""
+    def perform_bbps(self, mobile, amount, operator_id, user=None, circle=None,
+                     utility_acc_no=None, sender_name=None):
+        """Perform bbps transaction (mobile recharge or bill payment)"""
         from uuid import uuid4
         import random
-        
+
         client_ref_id = f"TXN{uuid4().hex[:8].upper()}"
-        
+
         # Make API call
         response = self.eko_service.bbps(
             mobile=mobile,
             amount=amount,
             operator_id=operator_id,
             client_ref_id=client_ref_id,
-            circle=circle
+            circle=circle,
+            utility_acc_no=utility_acc_no,
+            sender_name=sender_name,
         )
         
         # Process response

@@ -2,10 +2,30 @@ from django.db import models
 from django.conf import settings
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 from users.models import User
 import random
 from django.core.exceptions import ValidationError
+
+
+def build_commission_hierarchy(retailer_user):
+    """
+    retailer -> dealer -> master -> admin -> superadmin, following parent_user
+    (created_by only as a fallback). A role missing from the chain stays None:
+    its share must not go to some unrelated "first dealer/admin in the DB".
+    Superadmin falls back to the first active superadmin.
+    """
+    hierarchy = {'retailer': None, 'dealer': None, 'master': None, 'admin': None, 'superadmin': None}
+    current, seen = retailer_user, set()
+    while current and current.id not in seen:
+        seen.add(current.id)
+        if current.role in hierarchy and hierarchy[current.role] is None:
+            hierarchy[current.role] = current
+        current = current.parent_user or current.created_by
+    hierarchy['retailer'] = retailer_user
+    if not hierarchy['superadmin']:
+        hierarchy['superadmin'] = User.objects.filter(role='superadmin', is_active=True).order_by('id').first()
+    return hierarchy
 
 
 class CommissionPlan(models.Model):
@@ -127,25 +147,19 @@ class ServiceCommission(models.Model):
         
         distribution_percentages = self.get_distribution_percentages()
         
+        # Round each share to paise; superadmin takes the remainder so the
+        # shares always add up to the (rounded) total commission.
+        total_commission = Decimal(str(total_commission)).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
         distribution = {
-            'admin': (total_commission * distribution_percentages['admin']) / 100,
-            'master': (total_commission * distribution_percentages['master']) / 100,
-            'dealer': (total_commission * distribution_percentages['dealer']) / 100,
-            'retailer': (total_commission * distribution_percentages['retailer']) / 100,
-            'superadmin': (total_commission * distribution_percentages['superadmin']) / 100,
+            role: ((total_commission * Decimal(str(distribution_percentages[role]))) / 100).quantize(
+                Decimal('0.01'), rounding=ROUND_DOWN)
+            for role in ('admin', 'master', 'dealer', 'retailer')
         }
+        distribution['superadmin'] = max(total_commission - sum(distribution.values()), Decimal('0.00'))
         
+        # Only real hierarchy users get paid (no "first dealer/admin in DB" fallback)
         hierarchy = self.get_commission_hierarchy(retailer_user)
-        
-        if not hierarchy['superadmin']:
-            hierarchy['superadmin'] = User.objects.filter(role='superadmin', is_active=True).first()
-        if not hierarchy['admin']:
-            hierarchy['admin'] = User.objects.filter(role='admin', is_active=True).first()
-        if not hierarchy['master'] and retailer_user.role != 'master':
-            hierarchy['master'] = User.objects.filter(role='master', is_active=True).first()
-        if not hierarchy['dealer'] and retailer_user.role != 'dealer':
-            hierarchy['dealer'] = User.objects.filter(role='dealer', is_active=True).first()
-        
+
         return distribution, hierarchy
     
     def get_commission_hierarchy(self, retailer_user):
@@ -163,15 +177,10 @@ class ServiceCommission(models.Model):
         
         if hierarchy['master']:
             hierarchy['admin'] = hierarchy['master'].created_by if hierarchy['master'].created_by and hierarchy['master'].created_by.role in ['admin', 'superadmin'] else None
-        
-        # Find admin if not in hierarchy
-        if not hierarchy['admin']:
-            hierarchy['admin'] = User.objects.filter(role='admin', is_active=True).first()
-        
-        # Find superadmin (always assign to a superadmin)
-        hierarchy['superadmin'] = User.objects.filter(role='superadmin', is_active=True).first()
-        
-        return hierarchy
+
+        # The created_by walk above skipped dealer/master and fell back to random
+        # users; use the real parent_user chain instead.
+        return build_commission_hierarchy(retailer_user)
 
 class UserCommissionPlan(models.Model):
     """Assign commission plans to users"""
@@ -350,25 +359,19 @@ class OperatorCommission(models.Model):
         
         distribution_percentages = self.get_distribution_percentages()
         
+        # Round each share to paise; superadmin takes the remainder so the
+        # shares always add up to the (rounded) total commission.
+        total_commission = Decimal(str(total_commission)).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
         distribution = {
-            'admin': (total_commission * distribution_percentages['admin']) / 100,
-            'master': (total_commission * distribution_percentages['master']) / 100,
-            'dealer': (total_commission * distribution_percentages['dealer']) / 100,
-            'retailer': (total_commission * distribution_percentages['retailer']) / 100,
-            'superadmin': (total_commission * distribution_percentages['superadmin']) / 100,
+            role: ((total_commission * Decimal(str(distribution_percentages[role]))) / 100).quantize(
+                Decimal('0.01'), rounding=ROUND_DOWN)
+            for role in ('admin', 'master', 'dealer', 'retailer')
         }
+        distribution['superadmin'] = max(total_commission - sum(distribution.values()), Decimal('0.00'))
         
+        # Only real hierarchy users get paid (no "first dealer/admin in DB" fallback)
         hierarchy = self.get_commission_hierarchy(retailer_user)
-        
-        if not hierarchy['superadmin']:
-            hierarchy['superadmin'] = User.objects.filter(role='superadmin', is_active=True).first()
-        if not hierarchy['admin']:
-            hierarchy['admin'] = User.objects.filter(role='admin', is_active=True).first()
-        if not hierarchy['master'] and retailer_user.role != 'master':
-            hierarchy['master'] = User.objects.filter(role='master', is_active=True).first()
-        if not hierarchy['dealer'] and retailer_user.role != 'dealer':
-            hierarchy['dealer'] = User.objects.filter(role='dealer', is_active=True).first()
-        
+
         return distribution, hierarchy
     
     def get_commission_hierarchy(self, retailer_user):
@@ -386,13 +389,8 @@ class OperatorCommission(models.Model):
         
         if hierarchy['master']:
             hierarchy['admin'] = hierarchy['master'].created_by if hierarchy['master'].created_by and hierarchy['master'].created_by.role in ['admin', 'superadmin'] else None
-        
-        if not hierarchy['admin']:
-            hierarchy['admin'] = User.objects.filter(role='admin', is_active=True).first()
-        
-        hierarchy['superadmin'] = User.objects.filter(role='superadmin', is_active=True).first()
-        
-        return hierarchy
+
+        return build_commission_hierarchy(retailer_user)
     
 
 class CommissionTransaction(models.Model):
